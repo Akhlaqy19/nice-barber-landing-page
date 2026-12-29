@@ -2,27 +2,28 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Calendar, Check, Users } from "@/components/ui/icons";
-import { stylists } from "@/lib/mock-data";
+import { getStylist } from "@/lib/services/stylists";
 
 type Props = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const stylist = stylists.find((item) => item.id === id);
+  const stylist = await getStylist(id);
   return {
     title: stylist ? stylist.displayName : "استاد پیدا نشد",
     description: stylist?.bio,
   };
 }
 
+export const dynamic = "force-dynamic";
+
 export default async function Page({ params }: Props) {
   const { id } = await params;
-  const stylist = stylists.find((item) => item.id === id);
+  const stylist = await getStylist(id);
   if (!stylist) notFound();
 
-  const accent = stylist.id === stylists[0]?.id ? "clay" : "sage";
   const avatar =
-    accent === "clay"
+    stylist.experienceYears % 2 === 0
       ? "bg-gradient-to-br from-clay to-clay-deep text-sand-soft"
       : "bg-gradient-to-br from-sage-deep to-pine text-sand";
 
@@ -76,11 +77,11 @@ export default async function Page({ params }: Props) {
 
         <div className="relative z-10 mt-8 flex flex-col gap-3 border-t border-line pt-7 min-[420px]:flex-row min-[420px]:flex-wrap min-[420px]:items-center">
           <Link
-            href={`/booking?stylist=${stylist.id}`}
+            href="/queue"
             className="focus-ring inline-flex min-h-[3.25rem] items-center justify-center gap-2.5 rounded-full bg-pine px-7 text-base font-extrabold text-paper shadow-soft transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-pine-deep active:translate-y-0"
           >
             <Calendar className="h-5 w-5" />
-            رزرو تمرین با {stylist.displayName}
+            گرفتن نوبت
           </Link>
           <Link
             href="/stylists"

@@ -77,10 +77,10 @@ export function Header() {
             ورود
           </Link>
           <Link
-            href="/booking"
+            href="/queue"
             className="focus-ring inline-flex min-h-11 items-center gap-2 rounded-full bg-pine px-3.5 text-sm font-bold text-paper shadow-soft transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-pine-deep active:translate-y-0 sm:px-5"
           >
-            رزرو تمرین
+            رزرو نوبت
           </Link>
           <button
             ref={menuButtonRef}

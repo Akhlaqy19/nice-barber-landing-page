@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { ArrowLeft } from "@/components/ui/icons";
-import type { Stylist } from "@/lib/types";
+import type { StylistDto } from "@/lib/services/stylists";
 
 export const StylistCard = ({
   s,
   accent = "clay",
 }: {
-  s: Stylist;
+  s: StylistDto;
   accent?: "clay" | "sage";
 }) => {
   const avatar =

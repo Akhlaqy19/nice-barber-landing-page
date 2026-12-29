@@ -12,7 +12,7 @@ const quickLinks = [
 const contactLinks = [
   { href: "/about", label: "درباره آموزشگاه" },
   { href: "/contact", label: "تماس با ما" },
-  { href: "/booking", label: "رزرو زمان تمرین" },
+  { href: "/queue", label: "گرفتن نوبت حضوری" },
 ];
 
 export function Footer() {
