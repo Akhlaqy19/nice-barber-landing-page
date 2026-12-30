@@ -94,3 +94,10 @@ model Setting {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/// نگاشت شماره تلفن به chat_id بله — برای ارسال پیام از طریق ربات
+model BaleChatMapping {
+  phone     String   @id
+  chatId    BigInt
+  updatedAt DateTime @updatedAt
+}

@@ -1,4 +1,5 @@
 import { env } from "@/lib/env";
+import { getBaleChatId } from "@/lib/bale/mapping";
 
 /**
  * لایهٔ ارسال پیامک / پیام بله.
@@ -128,11 +129,23 @@ class BaleBotSmsProvider implements SmsProvider {
   ) {}
 
   async send({ to, text }: { to: string; text: string }) {
+    // ابتدا سعی می‌کنیم chat_id عددی را از دیتابیس پیدا کنیم
+    // چون API بله با شماره تلفن کار نمی‌کند و نیاز به chat_id داخلی دارد.
+    const chatId = await getBaleChatId(to);
+    console.log(`[bale-provider] Looking up chatId for ${to}: found ${chatId}`);
+    
+    if (!chatId) {
+      // اگر نگاشت پیدا نشد، نمی‌توانیم پیام بدهیم.
+      // در محیط واقعی باید کاربر را هدایت کنیم که اول ربات را استارت کند
+      // و سیستم chat_id او را ذخیره کند.
+      throw new Error("بله: شناسه چت یافت نشد. لطفاً ابتدا در بله به ربات پیام دهید تا ارتباط برقرار شود.");
+    }
+
     const url = `${this.baseUrl}/bot${this.apiToken}/sendMessage`;
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ chat_id: to, text }),
+      body: JSON.stringify({ chat_id: chatId.toString(), text }),
     });
     if (!response.ok) {
       throw new Error(`بله: خطای HTTP ${response.status}`);
@@ -141,7 +154,11 @@ class BaleBotSmsProvider implements SmsProvider {
       | { ok?: boolean; result?: { message_id?: number }; description?: string }
       | null;
     if (body && body.ok === false) {
-      throw new Error(`بله: ${body.description ?? "ارسال ناموفق بود"}`);
+      const desc = body.description ?? "ارسال ناموفق بود";
+      if (desc.includes("no such group or user") || desc.includes("chat not found")) {
+        throw new Error("بله: کاربر هنوز ربات را استارت نکرده است. لطفاً ابتدا در بله به ربات پیام دهید.");
+      }
+      throw new Error(`بله: ${desc}`);
     }
     return { ok: true as const, providerId: body?.result?.message_id ? String(body.result.message_id) : undefined };
   }

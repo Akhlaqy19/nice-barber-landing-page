@@ -28,6 +28,8 @@ export async function POST(req: Request) {
     }
 
     const provider = createSmsProvider(body.channel);
+    
+    console.log(`[otp-request] Phone: ${body.phone}, Channel: ${body.channel}, Provider: ${provider.name}`);
 
     // در production هرگز نباید کد به‌جای ارسال واقعی در لاگ بماند.
     if (provider.name === "mock" && env.isProduction) {
