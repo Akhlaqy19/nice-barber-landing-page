@@ -1,101 +1,92 @@
+import { callBaleBot } from "@/lib/bale/api";
+import { handleBaleUpdate, type BaleUpdate } from "@/lib/bale/updates";
 import { env } from "@/lib/env";
-import { upsertBaleChatId } from "@/lib/bale/mapping";
 
-let isPolling = false;
-let lastUpdateId = 0;
+interface PollerState {
+  running: boolean;
+  lastUpdateId: number | null;
+}
+
+const globalForBale = globalThis as unknown as { __balePoller?: PollerState };
+const state: PollerState = (globalForBale.__balePoller ??= { running: false, lastUpdateId: null });
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /**
  * شروع دریافت خودکار پیام‌های بله (Long Polling).
- * این تابع در پس‌زمینه اجرا می‌شود و نیازی به webhook عمومی ندارد.
+ * روی سرورهایی که وب‌هوک تنظیم کرده‌اند یا محیط serverless (Vercel)، خودکار غیرفعال می‌شود.
  */
-export function startBalePoller() {
-  if (isPolling || !env.baleApiToken) {
+export function startBalePoller(): void {
+  if (!env.baleApiToken) return;
+  if (!env.balePolling) {
+    console.info("[bale-poller] polling disabled (BALE_POLLING=false or serverless); use webhook.");
     return;
   }
-  
-  isPolling = true;
-  console.log("[bale-poller] 🚀 Starting Bale message poller...");
-  
-  // اجرای حلقه پولینگ
-  poll();
+  if (state.running) return;
+
+  state.running = true;
+  console.info("[bale-poller] starting Bale long polling…");
+  void poll();
 }
 
-async function poll() {
-  while (isPolling) {
+async function poll(): Promise<void> {
+  try {
+    // اگر وب‌هوک فعال باشد، getUpdates خطا می‌دهد؛ پس اول بررسی می‌کنیم.
+    const info = await callBaleBot<{ url?: string }>("getWebhookInfo", undefined, 10_000);
+    if (info.ok && info.result?.url) {
+      console.info("[bale-poller] webhook is active; polling skipped.");
+      state.running = false;
+      return;
+    }
+  } catch (error) {
+    console.error(
+      "[bale-poller] getWebhookInfo failed:",
+      error instanceof Error ? error.message : error,
+    );
+  }
+
+  while (state.running) {
+    const startedAt = Date.now();
     try {
-      const url = `${env.baleApiBase}/bot${env.baleApiToken}/getUpdates?offset=${lastUpdateId + 1}&timeout=30`;
-      
-      // استفاده از fetch با timeout طولانی (Long Polling)
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 35000); // 35 seconds
-      
-      const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-      
-      if (!response.ok) {
-        console.error(`[bale-poller] HTTP Error: ${response.status}`);
-        await new Promise(r => setTimeout(r, 5000)); // صبر قبل از تلاش مجدد
+      const payload: Record<string, unknown> = { timeout: 30, limit: 100 };
+      if (state.lastUpdateId !== null) payload.offset = state.lastUpdateId + 1;
+
+      const response = await callBaleBot<BaleUpdate[]>("getUpdates", payload, 40_000);
+
+      if (response.ok === false) {
+        console.error(`[bale-poller] getUpdates failed: ${response.description ?? "unknown error"}`);
+        await sleep(5_000);
         continue;
       }
-      
-      const data = await response.json();
-      
-      if (data.ok && Array.isArray(data.result)) {
-        for (const update of data.result) {
-          lastUpdateId = Math.max(lastUpdateId, update.update_id);
-          
-          const message = update.message;
-          if (!message) continue;
-          
-          const chatId = message.chat?.id;
-          const contact = message.contact;
-          const text = message.text;
-          
-          // اگر کاربر شماره‌اش را فرستاد
-          if (contact && contact.phone_number && chatId) {
-            let phone = contact.phone_number.replace(/\D/g, "");
-            if (!phone.startsWith("98")) phone = "98" + phone;
-            phone = "+" + phone;
-            
-            await upsertBaleChatId(phone, BigInt(chatId));
-            console.log(`[bale-poller] ✅ Mapping saved: ${phone} -> ${chatId}`);
-            
-            // پاسخ به کاربر
-            await fetch(`${env.baleApiBase}/bot${env.baleApiToken}/sendMessage`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                chat_id: chatId,
-                text: "✅ شماره شما با موفقیت ثبت شد! حالا می‌توانید از سامانه نوبت‌دهی استفاده کنید.",
-              }),
-            });
-          } 
-          // اگر کاربر فقط /start زد
-          else if (text === "/start" && chatId) {
-            await fetch(`${env.baleApiBase}/bot${env.baleApiToken}/sendMessage`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                chat_id: chatId,
-                text: "سلام! 👋\nبرای فعال‌سازی دریافت کد تأیید آرایشگاه، لطفاً دکمه زیر را بزنید و شماره خود را ارسال کنید.",
-                reply_markup: {
-                  keyboard: [
-                    [{ text: "📱 ارسال شماره موبایل", request_contact: true }]
-                  ],
-                  resize_keyboard: true,
-                  one_time_keyboard: true
-                }
-              }),
-            });
-          }
+
+      const updates = Array.isArray(response.result) ? response.result : [];
+      for (const update of updates) {
+        if (typeof update.update_id === "number") {
+          state.lastUpdateId = Math.max(state.lastUpdateId ?? -1, update.update_id);
+        }
+        try {
+          await handleBaleUpdate(update);
+        } catch (error) {
+          console.error(
+            "[bale-poller] failed to handle update:",
+            error instanceof Error ? error.message : error,
+          );
         }
       }
-    } catch (error: any) {
-      if (error.name !== 'AbortError') {
-        console.error("[bale-poller] Error:", error.message);
+
+      // اگر سرور بدون long-poll فوراً پاسخ خالی داد، حلقه را با تأخیر کوتاه ادامه می‌دهیم
+      // تا درخواست‌ها پشت سر هم به API شلیک نشوند.
+      if (updates.length === 0 && Date.now() - startedAt < 1_000) {
+        await sleep(1_000);
       }
-      // صبر کوتاه قبل از تلاش مجدد در صورت خطا
-      await new Promise(r => setTimeout(r, 3000));
+    } catch (error) {
+      // AbortError یعنی مهلت long-poll تمام شده؛ حلقه را بدون تأخیر ادامه می‌دهیم.
+      if (!(error instanceof Error && error.name === "AbortError")) {
+        console.error("[bale-poller] error:", error instanceof Error ? error.message : error);
+        await sleep(3_000);
+      }
     }
   }
 }

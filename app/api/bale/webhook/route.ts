@@ -1,77 +1,63 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { upsertBaleChatId } from "@/lib/bale/mapping";
+import { handleBaleUpdate, type BaleUpdate } from "@/lib/bale/updates";
 import { env } from "@/lib/env";
+
+export const dynamic = "force-dynamic";
+
+function secretsMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 /**
  * Webhook دریافت پیام‌های بله.
- * وقتی کاربری به ربات پیام می‌ده (مثلاً /start)، بله این endpoint را صدا می‌زند.
- * ما chat_id و شماره تلفن (اگر موجود باشد) را ذخیره می‌کنیم تا بعداً بتوانیم به او پیام بدهیم.
+ *
+ * وقتی کاربری به ربات پیام می‌ده (مثلاً /start یا ارسال شماره)، بله این endpoint را
+ * صدا می‌زند. اگر `BALE_WEBHOOK_SECRET` تنظیم شده باشد، درخواست باید secret را
+ * در هدر `x-bale-webhook-secret` یا کوئری `?secret=` داشته باشد.
+ *
+ * برای تنظیم webhook از `node scripts/set-bale-webhook.js <public-url>` استفاده کنید.
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-
-    // بررسی امنیت ساده: اگر توکن تنظیم شده، چک کنیم (اختیاری)
-    // در اینجا فرض می‌کنیم هر درخواستی از سمت بله معتبر است یا از طریق secret url محافظت می‌شود.
-
-    const message = body.message;
-    if (!message) {
-      return NextResponse.json({ ok: true }); // پاسخ سریع به بله
+    const expectedSecret = env.baleWebhookSecret;
+    if (expectedSecret) {
+      const provided =
+        req.headers.get("x-bale-webhook-secret") ??
+        req.nextUrl.searchParams.get("secret") ??
+        "";
+      if (!secretsMatch(provided, expectedSecret)) {
+        return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
+      }
     }
 
-    const chatId = message.chat?.id;
-    const contact = message.contact; // اگر کاربر شماره‌اش را_share_ کرده باشد
-    const text = message.text;
+    if (!env.baleApiToken) {
+      // بدون توکن نمی‌توانیم پاسخ کاربر را بفرستیم؛ ولی 200 می‌دهیم تا بله retry نکند.
+      console.warn("[bale-webhook] BALE_API_TOKEN is not set; update ignored.");
+      return NextResponse.json({ ok: true });
+    }
 
-    // در بله/تلگرام، وقتی کاربر Start می‌زند، معمولاً فقط chat_id داریم.
-    // برای اینکه بفهمیم این chat_id مربوط به کدام شماره تلفن است، دو راه داریم:
-    // 1. کاربر دکمه "ارسال شماره" را بزند (Contact Request).
-    // 2. ما یک لینک یکتا به کاربر بدهیم که شامل شماره‌اش باشد (Deep Linking).
-    
-    // روش ساده‌تر برای الان: اگر کاربر شماره‌اش را فرستاد، ذخیره کن.
-    if (contact && contact.phone_number && chatId) {
-      // نرمال‌سازی شماره (حذف + و فاصله)
-      let phone = contact.phone_number.replace(/\D/g, "");
-      if (!phone.startsWith("98")) {
-        phone = "98" + phone;
+    const body = (await req.json().catch(() => null)) as BaleUpdate | BaleUpdate[] | null;
+    if (!body) return NextResponse.json({ ok: true });
+
+    const updates = Array.isArray(body) ? body : [body];
+    for (const update of updates) {
+      try {
+        await handleBaleUpdate(update);
+      } catch (error) {
+        console.error(
+          "[bale-webhook] failed to handle update:",
+          error instanceof Error ? error.message : error,
+        );
       }
-      phone = "+" + phone;
-
-      await upsertBaleChatId(phone, BigInt(chatId));
-      console.log(`[bale-webhook] Mapping saved: ${phone} -> ${chatId}`);
-      
-      // پاسخ به کاربر
-      await fetch(`${env.baleApiBase}/bot${env.baleApiToken}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: "✅ شماره شما با موفقیت ثبت شد. حالا می‌توانید از سامانه نوبت‌دهی استفاده کنید.",
-        }),
-      });
-    } 
-    // اگر کاربر فقط /start زد، به او بگوییم شماره‌اش را بفرستد
-    else if (text === "/start" && chatId) {
-      await fetch(`${env.baleApiBase}/bot${env.baleApiToken}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: "سلام! برای فعال‌سازی دریافت کد تأیید، لطفاً دکمه زیر را بزنید و شماره خود را ارسال کنید.",
-          reply_markup: {
-            keyboard: [
-              [{ text: "📱 ارسال شماره موبایل", request_contact: true }]
-            ],
-            resize_keyboard: true,
-            one_time_keyboard: true
-          }
-        }),
-      });
     }
 
     return NextResponse.json({ ok: true });
   } catch (error) {
-    console.error("[bale-webhook] Error:", error);
+    console.error("[bale-webhook] error:", error);
     return NextResponse.json({ ok: false }, { status: 500 });
   }
 }

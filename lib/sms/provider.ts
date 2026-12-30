@@ -1,22 +1,48 @@
+import { randomUUID } from "node:crypto";
 import { env } from "@/lib/env";
-import { getBaleChatId } from "@/lib/bale/mapping";
+import { deleteBaleChatId, getBaleChatId } from "@/lib/bale/mapping";
+import { normalizePhone, toBalePhone } from "@/lib/phone";
 
 /**
  * لایهٔ ارسال پیامک / پیام بله.
  *
  * دو کانال داریم:
  *  - `sms`  → پیامک متنی به شمارهٔ تلفن (کاوه‌نگار، ملی‌پیامک، سرویس سفارشی، mock)
- *  - `bale` → ارسال به پیام‌رسان «بله» (Bot API سازگار با Telegram) با همان شماره
+ *  - `bale` → ارسال به پیام‌رسان «بله» با همان شمارهٔ تلفن
  *
- * برای افزودن سرویس جدید کافی است کلاس جدیدی بنویسید و در `createSmsProvider`
- * ثبتش کنید؛ بقیهٔ اپلیکیشن تغییری نمی‌کند.
+ * برای کانال بله دو مسیر پشتیبانی می‌شود:
+ *  1) سرویس «سفیر» بله (`BALE_SAFIR_API_KEY` + `BALE_SAFIR_BOT_ID`):
+ *     ارسال مستقیم به هر شماره‌ای که در بله حساب دارد؛ بدون نیاز به استارت قبلی ربات.
+ *  2) Bot API (`BALE_API_TOKEN`): فقط برای شماره‌هایی که قبلاً ربات را استارت کرده و
+ *     شماره‌شان را ارسال کرده‌اند (نگاشت در جدول BaleChatMapping ذخیره می‌شود).
+ *
+ * اگر هیچ‌کدام تنظیم نشده باشد، در توسعه mock و در production با خطای پیکربندی پاسخ داده می‌شود.
  */
 export type SmsChannel = "sms" | "bale";
+
+export interface SmsSendInput {
+  to: string;
+  text: string;
+  /** کد یک‌بارمصرف؛ سرویس سفیر بله برای آن پیام OTP ویژه می‌فرستد. */
+  otp?: string;
+}
 
 export interface SmsProvider {
   readonly name: string;
   readonly channel: SmsChannel;
-  send(input: { to: string; text: string }): Promise<{ ok: true; providerId?: string }>;
+  send(input: SmsSendInput): Promise<{ ok: true; providerId?: string }>;
+}
+
+/** خطای قابل‌نمایش ارسال پیام با کد مشخص (route کد را به پاسخ API منتقل می‌کند). */
+export class SmsProviderError extends Error {
+  constructor(
+    readonly code: string,
+    readonly userMessage: string,
+    readonly detail?: string,
+  ) {
+    super(userMessage);
+    this.name = "SmsProviderError";
+  }
 }
 
 /** ارائه‌دهندهٔ نمایشی: پیام را در کنسول سرور چاپ می‌کند. برای توسعه و دمو. */
@@ -28,7 +54,7 @@ class MockSmsProvider implements SmsProvider {
     this.channel = channel;
   }
 
-  async send({ to, text }: { to: string; text: string }) {
+  async send({ to, text }: SmsSendInput) {
     console.info(`[sms:mock:${this.channel}] به ${to} → ${text}`);
     return { ok: true as const, providerId: "mock" };
   }
@@ -44,7 +70,7 @@ class KavenegarSmsProvider implements SmsProvider {
     private readonly senderLine: string,
   ) {}
 
-  async send({ to, text }: { to: string; text: string }) {
+  async send({ to, text }: SmsSendInput) {
     const url = `https://api.kavenegar.com/v1/${this.apiKey}/sms/send.json`;
     const response = await fetch(url, {
       method: "POST",
@@ -72,7 +98,7 @@ class MelipayamakSmsProvider implements SmsProvider {
     private readonly senderLine: string,
   ) {}
 
-  async send({ to, text }: { to: string; text: string }) {
+  async send({ to, text }: SmsSendInput) {
     const url = `https://rest.payamak-panel.com/api/SendSMS/SendSMS`;
     const response = await fetch(url, {
       method: "POST",
@@ -100,7 +126,7 @@ class CustomSmsProvider implements SmsProvider {
 
   constructor(private readonly endpoint: string) {}
 
-  async send({ to, text }: { to: string; text: string }) {
+  async send({ to, text }: SmsSendInput) {
     const response = await fetch(this.endpoint, {
       method: "POST",
       headers: {
@@ -114,13 +140,138 @@ class CustomSmsProvider implements SmsProvider {
   }
 }
 
+/* ─────────────────────── بله — سرویس سفیر (ارسال با شماره) ─────────────────────── */
+
+interface SafirErrorInfo {
+  phone_number?: string;
+  code?: number;
+  description?: string;
+}
+
+interface SafirSendResponse {
+  message_id?: string | number;
+  error_data?: SafirErrorInfo[] | null;
+  error?: string;
+  message?: string;
+  description?: string;
+}
+
+/** کدهای خطای سرویس سفیر بله (طبق مستندات رسمی). */
+const SAFIR_ERRORS: Record<number, { code: string; message: string }> = {
+  2: { code: "BALE_PROVIDER_ERROR", message: "خطای داخلی سرویس بله. لطفاً کمی بعد دوباره تلاش کنید." },
+  3: { code: "BALE_RATE_LIMITED", message: "تعداد پیام‌های بله بیش از حد مجاز است. لطفاً کمی بعد دوباره تلاش کنید." },
+  4: { code: "BALE_PROVIDER_ERROR", message: "درخواست ارسال پیام بله نامعتبر بود. لطفاً با پیامک تلاش کنید." },
+  8: { code: "BALE_INVALID_PHONE", message: "شمارهٔ واردشده برای ارسال در بله معتبر نیست." },
+  17: {
+    code: "BALE_NOT_REGISTERED",
+    message: "این شماره در پیام‌رسان بله حساب ندارد. لطفاً کد را با پیامک دریافت کنید.",
+  },
+  20: {
+    code: "BALE_PAYMENT_REQUIRED",
+    message: "اعتبار سرویس پیام بله کافی نیست. لطفاً کد را با پیامک دریافت کنید.",
+  },
+  21: {
+    code: "BALE_CONTACT_LIMIT",
+    message: "محدودیت تعداد مخاطبین سرویس بله تکمیل شده است. لطفاً کد را با پیامک دریافت کنید.",
+  },
+};
+
+/**
+ * سفیر بله — ارسال پیام به هر شمارهٔ موبایل که در بله حساب دارد.
+ * مستندات: https://docs.bale.ai/safir
+ */
+class BaleSafirSmsProvider implements SmsProvider {
+  readonly name = "bale-safir";
+  readonly channel = "bale" as const;
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly botId: number,
+    private readonly baseUrl: string,
+  ) {}
+
+  async send({ to, text, otp }: SmsSendInput) {
+    // سفیر فقط شماره به شکل 98XXXXXXXXXX (بدون +) را می‌پذیرد.
+    const phoneNumber = toBalePhone(to);
+    if (!phoneNumber) {
+      throw new SmsProviderError("BALE_INVALID_PHONE", "شمارهٔ موبایل معتبر نیست.", `invalid phone: ${to}`);
+    }
+
+    const payload = {
+      request_id: randomUUID(),
+      bot_id: this.botId,
+      phone_number: phoneNumber,
+      message_data: otp ? { otp_message: { otp } } : { message: { text } },
+    };
+
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/v3/send_message`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "api-access-key": this.apiKey,
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10_000),
+        cache: "no-store",
+      });
+    } catch (error) {
+      throw new SmsProviderError(
+        "BALE_PROVIDER_ERROR",
+        "ارتباط با سرویس بله برقرار نشد. لطفاً کمی بعد دوباره تلاش کنید.",
+        `safir network error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    const body = (await response.json().catch(() => null)) as SafirSendResponse | null;
+
+    const firstError =
+      Array.isArray(body?.error_data) && body.error_data.length > 0 ? body.error_data[0] : null;
+
+    if (firstError) {
+      const mapped =
+        typeof firstError.code === "number" ? SAFIR_ERRORS[firstError.code] : undefined;
+      const fallback = {
+        code: "BALE_PROVIDER_ERROR",
+        message: "ارسال پیام در بله انجام نشد. لطفاً کمی بعد یا با پیامک دوباره تلاش کنید.",
+      };
+      const result = mapped ?? fallback;
+      throw new SmsProviderError(
+        result.code,
+        result.message,
+        `safir error ${firstError.code ?? "?"}: ${firstError.description ?? "no description"} (phone ${phoneNumber})`,
+      );
+    }
+
+    if (!response.ok || !body || body.message_id === undefined || body.message_id === null) {
+      const desc =
+        body?.description ??
+        body?.message ??
+        body?.error ??
+        `HTTP ${response.status}`;
+      throw new SmsProviderError(
+        "BALE_PROVIDER_ERROR",
+        "ارسال پیام در بله انجام نشد. لطفاً کمی بعد یا با پیامک دوباره تلاش کنید.",
+        `safir unexpected response (HTTP ${response.status}): ${desc}`,
+      );
+    }
+
+    return { ok: true as const, providerId: String(body.message_id) };
+  }
+}
+
+/* ─────────────────────── بله — Bot API (ارسال با chat_id) ─────────────────────── */
+
 /**
  * بله — پیام‌رسان داخلی با Bot API سازگار با Telegram.
- * ارسال به کاربر با `chat_id` (شمارهٔ تلفن یا شناسهٔ چت) انجام می‌شود؛
- * توکن ربات از `BALE_API_TOKEN` و آدرس پایه از `BALE_API_BASE` خوانده می‌شود.
+ * این مسیر فقط برای شماره‌هایی کار می‌کند که قبلاً ربات را استارت کرده و شماره‌شان را
+ * ارسال کرده‌اند تا chat_id آن‌ها در جدول BaleChatMapping ذخیره شود.
+ * برای پوشش «هر شمارهٔ ورودی» از سرویس سفیر بالا استفاده کنید.
  */
 class BaleBotSmsProvider implements SmsProvider {
-  readonly name = "bale";
+  readonly name = "bale-bot";
   readonly channel = "bale" as const;
 
   constructor(
@@ -128,49 +279,104 @@ class BaleBotSmsProvider implements SmsProvider {
     private readonly baseUrl: string,
   ) {}
 
-  async send({ to, text }: { to: string; text: string }) {
-    // ابتدا سعی می‌کنیم chat_id عددی را از دیتابیس پیدا کنیم
-    // چون API بله با شماره تلفن کار نمی‌کند و نیاز به chat_id داخلی دارد.
-    const chatId = await getBaleChatId(to);
-    console.log(`[bale-provider] Looking up chatId for ${to}: found ${chatId}`);
-    
-    if (!chatId) {
-      // اگر نگاشت پیدا نشد، نمی‌توانیم پیام بدهیم.
-      // در محیط واقعی باید کاربر را هدایت کنیم که اول ربات را استارت کند
-      // و سیستم chat_id او را ذخیره کند.
-      throw new Error("بله: شناسه چت یافت نشد. لطفاً ابتدا در بله به ربات پیام دهید تا ارتباط برقرار شود.");
+  async send({ to, text }: SmsSendInput) {
+    const phone = normalizePhone(to);
+    if (!phone) {
+      throw new SmsProviderError("BALE_INVALID_PHONE", "شمارهٔ موبایل معتبر نیست.", `invalid phone: ${to}`);
     }
 
-    const url = `${this.baseUrl}/bot${this.apiToken}/sendMessage`;
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ chat_id: chatId.toString(), text }),
-    });
-    if (!response.ok) {
-      throw new Error(`بله: خطای HTTP ${response.status}`);
+    const chatId = await getBaleChatId(phone);
+    if (chatId === null) {
+      throw new SmsProviderError(
+        "BALE_NOT_LINKED",
+        "برای دریافت کد از بله، اول باید ربات بله را باز کنید و شماره‌تان را ارسال کنید؛ یا کد را با پیامک بگیرید.",
+        `no bale chat mapping for ${phone}`,
+      );
     }
+
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/bot${this.apiToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ chat_id: chatId.toString(), text }),
+        signal: AbortSignal.timeout(10_000),
+        cache: "no-store",
+      });
+    } catch (error) {
+      throw new SmsProviderError(
+        "BALE_PROVIDER_ERROR",
+        "ارتباط با سرویس بله برقرار نشد. لطفاً کمی بعد دوباره تلاش کنید.",
+        `bale bot network error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
     const body = (await response.json().catch(() => null)) as
       | { ok?: boolean; result?: { message_id?: number }; description?: string }
       | null;
-    if (body && body.ok === false) {
-      const desc = body.description ?? "ارسال ناموفق بود";
-      if (desc.includes("no such group or user") || desc.includes("chat not found")) {
-        throw new Error("بله: کاربر هنوز ربات را استارت نکرده است. لطفاً ابتدا در بله به ربات پیام دهید.");
+
+    if (!response.ok || body?.ok !== true) {
+      const desc = body?.description ?? `HTTP ${response.status}`;
+      const lower = desc.toLowerCase();
+
+      if (
+        lower.includes("chat not found") ||
+        lower.includes("no such group or user") ||
+        lower.includes("user not found")
+      ) {
+        // نگاشت قدیمی/نامعتبر است؛ حذف می‌شود تا کاربر بتواند دوباره پیوند بزند.
+        await deleteBaleChatId(phone).catch(() => undefined);
+        throw new SmsProviderError(
+          "BALE_NOT_LINKED",
+          "اتصال شما به ربات بله پیدا نشد. لطفاً دوباره ربات را باز کنید و شماره‌تان را ارسال کنید؛ یا کد را با پیامک بگیرید.",
+          `bale bot error: ${desc}`,
+        );
       }
-      throw new Error(`بله: ${desc}`);
+
+      if (lower.includes("blocked") || lower.includes("forbidden")) {
+        throw new SmsProviderError(
+          "BALE_NOT_LINKED",
+          "ربات بله توسط شما مسدود شده است. لطفاً ربات را آنبلاک کنید و دوباره شماره‌تان را ارسال کنید؛ یا کد را با پیامک بگیرید.",
+          `bale bot error: ${desc}`,
+        );
+      }
+
+      throw new SmsProviderError(
+        "BALE_PROVIDER_ERROR",
+        "ارسال پیام در بله انجام نشد. لطفاً کمی بعد یا با پیامک دوباره تلاش کنید.",
+        `bale bot error: ${desc}`,
+      );
     }
-    return { ok: true as const, providerId: body?.result?.message_id ? String(body.result.message_id) : undefined };
+
+    return {
+      ok: true as const,
+      providerId: body.result?.message_id ? String(body.result.message_id) : undefined,
+    };
   }
 }
 
 /** ساخت ارائه‌دهندهٔ فعال برای کانال درخواستی. */
 export function createSmsProvider(channel: SmsChannel = "sms"): SmsProvider {
   if (channel === "bale") {
+    if (env.baleSafirApiKey && !env.baleSafirConfigured) {
+      console.warn(
+        "[sms] BALE_SAFIR_API_KEY ست شده ولی BALE_SAFIR_BOT_ID عددی معتبر نیست؛ سرویس سفیر بله غیرفعال است.",
+      );
+    }
+
+    if (env.baleSafirConfigured) {
+      const botId = Number(env.baleSafirBotId);
+      if (Number.isSafeInteger(botId) && botId > 0) {
+        return new BaleSafirSmsProvider(env.baleSafirApiKey, botId, env.baleSafirApiBase);
+      }
+      console.warn("[sms] BALE_SAFIR_BOT_ID خارج از محدودهٔ مجاز است؛ سرویس سفیر بله نادیده گرفته شد.");
+    }
+
     if (env.baleApiToken) {
       return new BaleBotSmsProvider(env.baleApiToken, env.baleApiBase);
     }
-    // بدون توکن: در توسعه پیام mock می‌شود؛ در production این حالت را route رد می‌کند.
+
+    // بدون پیکربندی: در توسعه mock می‌شود؛ در production این حالت را route رد می‌کند.
     return new MockSmsProvider("bale");
   }
 
@@ -182,7 +388,7 @@ export function createSmsProvider(channel: SmsChannel = "sms"): SmsProvider {
       if (!env.smsApiKey) return new MockSmsProvider("sms");
       return new MelipayamakSmsProvider(env.smsApiKey, env.smsSenderLine);
     case "custom": {
-      const endpoint = process.env.SMS_ENDPOINT ?? "";
+      const endpoint = env.smsEndpoint;
       if (!endpoint) return new MockSmsProvider("sms");
       return new CustomSmsProvider(endpoint);
     }

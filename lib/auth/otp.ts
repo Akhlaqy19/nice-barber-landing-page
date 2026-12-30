@@ -23,7 +23,7 @@ export function hashOtp(phone: string, code: string, at: Date = new Date()): str
 }
 
 export type OtpRequestResult =
-  | { ok: true; code: string; expiresAt: Date }
+  | { ok: true; otpId: string; code: string; expiresAt: Date }
   | { ok: false; reason: "cooldown" | "rate_limited"; retryAfterSeconds: number };
 
 /**
@@ -58,11 +58,21 @@ export async function requestOtp(phone: string): Promise<OtpRequestResult> {
   const code = generateOtp();
   const expiresAt = new Date(now.getTime() + OTP_TTL_MINUTES * 60 * 1000);
 
-  await prisma.otpCode.create({
+  const record = await prisma.otpCode.create({
     data: { phone, codeHash: hashOtp(phone, code), expiresAt },
+    select: { id: true },
   });
 
-  return { ok: true, code, expiresAt };
+  return { ok: true, otpId: record.id, code, expiresAt };
+}
+
+/**
+ * ابطال کد ساخته‌شده وقتی ارسال پیام (پیامک/بله) شکست خورد.
+ * رکورد حذف می‌شود تا شماره در فاصلهٔ ۶۰ ثانیه‌ای و سقف ساعتی قفل نشود
+ * و کاربر بتواند بلافاصله با کانال دیگر (مثلاً پیامک) دوباره تلاش کند.
+ */
+export async function discardOtp(otpId: string): Promise<void> {
+  await prisma.otpCode.deleteMany({ where: { id: otpId, consumedAt: null } });
 }
 
 export type OtpVerifyResult =

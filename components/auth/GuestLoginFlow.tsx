@@ -9,7 +9,7 @@ import { ApiError, completeProfile, requestOtp, verifyOtp, type OtpChannel } fro
 import { cn } from "@/lib/utils";
 import { panelFor } from "@/lib/panels";
 import { toEnDigits, toFa } from "@/lib/utils";
-import { isValidIranMobile } from "@/lib/phone";
+import { isValidIranMobile, normalizePhone } from "@/lib/phone";
 
 type Step = "phone" | "otp" | "profile";
 
@@ -35,6 +35,8 @@ export function GuestLoginFlow({ next }: { next?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [cooldown, setCooldown] = useState(0);
+  const [baleFailure, setBaleFailure] = useState(false);
+  const [baleBotUrl, setBaleBotUrl] = useState("");
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -50,16 +52,30 @@ export function GuestLoginFlow({ next }: { next?: string }) {
   async function sendCode(targetPhone = phone, targetChannel = channel) {
     setBusy(true);
     setError("");
+    setBaleFailure(false);
+    setBaleBotUrl("");
     try {
-      const result = await requestOtp(targetPhone, targetChannel);
-      setPhone(targetPhone);
+      const normalizedPhone = normalizePhone(toEnDigits(targetPhone)) ?? targetPhone;
+      const result = await requestOtp(normalizedPhone, targetChannel);
+      setPhone(normalizedPhone);
+      setChannel(targetChannel);
       setSentChannel(targetChannel);
       setDevCode(result.devCode ?? "");
       setStep("otp");
       setCode("");
       setCooldown(RESEND_COOLDOWN_SECONDS);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "ارسال کد انجام نشد. دوباره تلاش کنید.");
+      if (e instanceof ApiError) {
+        setError(e.message);
+        if (targetChannel === "bale") {
+          // ارسال بله ناموفق بود؛ امکان پیوند ربات یا دریافت با پیامک را نشان می‌دهیم.
+          setBaleFailure(true);
+          const botUrl = typeof e.details?.botUrl === "string" ? e.details.botUrl : "";
+          setBaleBotUrl(botUrl);
+        }
+      } else {
+        setError("ارسال کد انجام نشد. دوباره تلاش کنید.");
+      }
     } finally {
       setBusy(false);
     }
@@ -139,7 +155,12 @@ export function GuestLoginFlow({ next }: { next?: string }) {
                     role="radio"
                     aria-checked={active}
                     disabled={busy}
-                    onClick={() => setChannel(option.value)}
+                    onClick={() => {
+                      setChannel(option.value);
+                      setError("");
+                      setBaleFailure(false);
+                      setBaleBotUrl("");
+                    }}
                     className={cn(
                       "focus-ring flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-right transition",
                       active
@@ -164,12 +185,52 @@ export function GuestLoginFlow({ next }: { next?: string }) {
             autoComplete="tel"
             dir="ltr"
             placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-            hint="یک پیامک تأیید برایتان می‌آید؛ هزینه‌ای ندارد."
+            hint={
+              channel === "bale"
+                ? "کد تأیید در پیام‌رسان بله ارسال می‌شود؛ شماره باید در بله حساب داشته باشد."
+                : "یک پیامک تأیید برایتان می‌آید؛ هزینه‌ای ندارد."
+            }
             value={phone}
             onChange={(event) => setPhone(toEnDigits(event.target.value))}
             error={error || undefined}
             disabled={busy}
           />
+          {baleFailure && channel === "bale" ? (
+            <div className="grid gap-3 rounded-2xl border border-clay/30 bg-clay/[0.07] p-4 text-sm leading-7 text-ink-soft">
+              {baleBotUrl ? (
+                <p>
+                  برای دریافت کد از بله، اول ربات ما را باز کنید، دکمهٔ «ارسال شماره موبایل» را بزنید و بعد
+                  دوباره «دریافت کد تأیید» را لمس کنید.
+                </p>
+              ) : null}
+              <div className="flex flex-wrap gap-2">
+                {baleBotUrl ? (
+                  <a
+                    href={baleBotUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="focus-ring inline-flex min-h-11 items-center justify-center rounded-full bg-pine px-4 text-sm font-bold text-paper shadow-soft transition hover:bg-pine-deep"
+                  >
+                    باز کردن ربات بله
+                  </a>
+                ) : null}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setChannel("sms");
+                    setError("");
+                    setBaleFailure(false);
+                    setBaleBotUrl("");
+                    void sendCode(phone, "sms");
+                  }}
+                >
+                  دریافت کد با پیامک
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <Button type="submit" size="lg" disabled={busy}>
             {busy ? "در حال ارسال…" : "دریافت کد تأیید"}
             <MessageSquare className="h-4 w-4" />
@@ -256,12 +317,12 @@ const STEP_META: Record<Step, { title: string; hint: string; icon: React.ReactNo
   },
   otp: {
     title: "کد تأیید",
-    hint: "کد پیامک‌شده را در خانه‌های زیر بگذار.",
+    hint: "کد ارسال‌شده را در خانه‌های زیر بگذار.",
     icon: <MessageSquare className="h-5 w-5" />,
   },
   profile: {
     title: "اولین آشنایی",
-    hint: "فقط یک بار؛ دفعات بعدی فقط پیامک.",
+    hint: "فقط یک بار؛ دفعات بعدی فقط کد تأیید.",
     icon: <User className="h-5 w-5" />,
   },
 };

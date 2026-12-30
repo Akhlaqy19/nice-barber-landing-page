@@ -25,6 +25,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly fieldErrors?: Record<string, string>,
+    /** فیلدهای اضافهٔ بدنهٔ خطا (مثلاً botUrl برای پیوند ربات بله). */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -48,12 +50,20 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    const error = (body as { error?: { code?: string; message?: string; fieldErrors?: Record<string, string> } } | null)?.error;
+    type ErrorPayload = {
+      code?: string;
+      message?: string;
+      fieldErrors?: Record<string, string>;
+      [key: string]: unknown;
+    };
+    const error = (body as { error?: ErrorPayload } | null)?.error;
+    const { code, message, fieldErrors, ...details } = error ?? {};
     throw new ApiError(
       response.status,
-      error?.code ?? "UNKNOWN_ERROR",
-      error?.message ?? "خطایی در سرور رخ داد. لطفاً دوباره تلاش کنید.",
-      error?.fieldErrors,
+      code ?? "UNKNOWN_ERROR",
+      message ?? "خطایی در سرور رخ داد. لطفاً دوباره تلاش کنید.",
+      fieldErrors,
+      Object.keys(details).length > 0 ? details : undefined,
     );
   }
 
