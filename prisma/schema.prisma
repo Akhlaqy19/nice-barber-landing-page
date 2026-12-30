@@ -1,13 +1,13 @@
 // اسکیمای دیتابیس — سامانهٔ نوبت‌دهی حضوری آرایشگاه
-// SQLite برای توسعه؛ برای تغییر به Postgres کافی است provider را عوض کنید
-// و مقادیر String زیر را به enum واقعی تبدیل کنید.
+// Postgres (Neon / Vercel Postgres): روی Vercel نمی‌شود از SQLite استفاده کرد،
+// چون فایل دیتابیس باید روی دیسک ماندگار نوشته شود و محیط سرورلس این را ندارد.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
