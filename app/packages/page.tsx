@@ -88,7 +88,7 @@ export default function Page() {
           </p>
         </div>
         <Link
-          href="/booking"
+          href="/queue"
           className="focus-ring-dark relative z-10 inline-flex min-h-[3.25rem] shrink-0 items-center gap-2.5 rounded-full bg-sand px-7 text-base font-extrabold text-pine-deep shadow-soft transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-sand-soft active:translate-y-0"
         >
           <Calendar className="h-5 w-5" />

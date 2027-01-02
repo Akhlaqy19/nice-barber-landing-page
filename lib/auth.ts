@@ -1,9 +1,16 @@
 import { redirect } from "next/navigation";
-import type { Role } from "./types";
-// MOCK: احراز هویت واقعی نیست. نقش را برای تست عوض کنید.
-export const getCurrentUser = (): { id: string; role: Role } => ({ id: "u1", role: "trainee" });
-export function requireRole(role: Role) {
-  const user = getCurrentUser();
-  if (user.role !== role) redirect("/login");
-  return user;
+import { getSession, type SessionPayload } from "@/lib/auth/session";
+import { panelFor } from "@/lib/panels";
+import type { Role } from "@/lib/domain/roles";
+
+/**
+ * نگهبان سمت Server Component.
+ * Middleware اولین لایه است (هدایت به /login با پارامتر next)؛ این تابع
+ * لایهٔ دوم است تا اگر کسی مستقیم به صفحهٔ نقش دیگر برود، نشت داده نداشته باشیم.
+ */
+export async function requireServerRole(role: Role): Promise<SessionPayload> {
+  const session = await getSession();
+  if (!session) redirect("/login");
+  if (session.role !== role) redirect(panelFor(session.role));
+  return session;
 }

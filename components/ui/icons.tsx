@@ -245,3 +245,48 @@ export function MapPin(props: IconProps) {
     </IconBase>
   );
 }
+
+export function Ticket(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h13A2.5 2.5 0 0 1 21 8.5v1a2.5 2.5 0 0 0 0 5v1a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 15.5v-1a2.5 2.5 0 0 0 0-5v-1Z" />
+      <path d="M14 6v12" strokeDasharray="2 2.5" />
+    </IconBase>
+  );
+}
+
+export function Armchair(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 10V7.5a2.5 2.5 0 0 1 5 0V10M13 10V7.5a2.5 2.5 0 0 1 5 0V10" />
+      <path d="M4 10.5a2 2 0 0 1 2 2V15h12v-2.5a2 2 0 1 1 4 0V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4.5a2 2 0 0 1 2-2Z" />
+      <path d="M6 19v1.5M18 19v1.5" />
+    </IconBase>
+  );
+}
+
+export function Refresh(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M20 11.5a8 8 0 1 0-1.7 6" />
+      <path d="M20 5.5v6h-6" />
+    </IconBase>
+  );
+}
+
+export function LogOut(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4H9" />
+      <path d="M15 16.5 19.5 12 15 7.5M19.5 12H9" />
+    </IconBase>
+  );
+}
+
+export function MessageSquare(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M20 15.5a2.5 2.5 0 0 1-2.5 2.5H8l-4 3V5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5Z" />
+    </IconBase>
+  );
+}

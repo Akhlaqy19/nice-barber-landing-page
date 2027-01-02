@@ -1,2 +1,7 @@
-import { stylists } from "@/lib/mock-data";
-export const GET = () => Response.json(stylists);
+import { listStylists } from "@/lib/services/stylists";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  return Response.json(await listStylists());
+}

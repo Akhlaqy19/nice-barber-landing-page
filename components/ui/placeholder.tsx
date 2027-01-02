@@ -42,7 +42,7 @@ export function PagePlaceholder({
               بازگشت به صفحهٔ اصلی
             </Link>
             <Link
-              href="/booking"
+              href="/queue"
               className="focus-ring inline-flex min-h-12 items-center gap-2 rounded-full border border-line bg-surface px-6 text-sm font-bold text-ink transition duration-200 ease-soft hover:border-pine/30 hover:bg-paper"
             >
               رزرو تمرین

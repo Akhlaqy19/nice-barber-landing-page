@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { GraduationCap, Scissors, Shield, User } from "@/components/ui/icons";
+import { Armchair, GraduationCap, Scissors, Shield, Ticket } from "@/components/ui/icons";
 
+/** پنل‌های موجود. مهمان به /queue می‌رود که بیرون از layout داشبورد است. */
 const roles = [
-  { slug: "trainee", label: "هنرجو", Icon: GraduationCap },
-  { slug: "model", label: "مدل مویی", Icon: User },
-  { slug: "stylist", label: "استاد", Icon: Scissors },
   { slug: "admin", label: "مدیر", Icon: Shield },
+  { slug: "stylist", label: "استاد", Icon: Scissors },
+  { slug: "trainee", label: "هنرجو", Icon: GraduationCap },
 ];
 
 export function Sidebar() {
@@ -39,8 +39,21 @@ export function Sidebar() {
               </li>
             );
           })}
+          <li className="shrink-0 md:shrink">
+            <Link
+              href="/queue"
+              className="focus-ring flex min-h-11 items-center gap-2.5 whitespace-nowrap rounded-2xl px-3.5 text-sm font-bold text-ink-soft transition duration-200 ease-soft hover:bg-paper hover:text-ink"
+            >
+              <Armchair className="h-4 w-4" />
+              صف نوبت
+            </Link>
+          </li>
         </ul>
       </nav>
+      <div className="mt-4 hidden items-center gap-2 rounded-2xl bg-paper/70 px-3 py-2.5 text-xs font-semibold text-muted md:flex">
+        <Ticket className="h-4 w-4 text-clay" />
+        نوبت‌دهی حضوری
+      </div>
     </aside>
   );
 }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { stylists } from "@/lib/mock-data";
+import { listStylists } from "@/lib/services/stylists";
 import { programs, steps, valueStrip, type ProgramIcon } from "@/lib/content";
 import { StylistCard } from "@/components/stylist/StylistCard";
 import { HeroArt } from "@/components/home/HeroArt";
@@ -23,8 +23,11 @@ const smallProgramTone = {
   plum: { tile: "bg-plum-soft text-plum", meta: "text-plum" },
 } as const;
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
   const [featuredProgram, ...otherPrograms] = programs;
+  const stylists = await listStylists();
 
   return (
     <div>
@@ -64,7 +67,7 @@ export default function Home() {
 
             <div className="mt-8 flex flex-col gap-3 min-[420px]:flex-row min-[420px]:flex-wrap min-[420px]:items-center">
               <Link
-                href="/booking"
+                href="/queue"
                 className="focus-ring-dark inline-flex min-h-[3.25rem] items-center justify-center gap-2.5 rounded-full bg-sand px-7 text-base font-extrabold text-pine-deep shadow-soft transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-sand-soft active:translate-y-0"
               >
                 شروع رزرو
@@ -318,7 +321,7 @@ export default function Home() {
 
             <div className="mt-8 flex flex-col gap-3 min-[420px]:flex-row min-[420px]:flex-wrap min-[420px]:items-center">
               <Link
-                href="/dashboard/model"
+                href="/queue"
                 className="focus-ring inline-flex min-h-12 items-center justify-center gap-2.5 rounded-full bg-pine px-6 text-sm font-extrabold text-paper shadow-soft transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-pine-deep active:translate-y-0"
               >
                 <User className="h-4 w-4" />
@@ -378,7 +381,7 @@ export default function Home() {
             همه‌چیز را برای یک شروع راحت آماده کرده‌ایم؛ تو فقط مسیر مورد علاقه‌ات را انتخاب کن.
           </p>
           <Link
-            href="/booking"
+            href="/queue"
             className="focus-ring mt-7 inline-flex min-h-[3.25rem] items-center gap-2.5 rounded-full bg-pine px-7 text-base font-extrabold text-paper shadow-soft transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-pine-deep active:translate-y-0"
           >
             رزرو اولین جلسه
@@ -442,7 +445,7 @@ export default function Home() {
             استاد مورد علاقه‌ات را پیدا کن و اولین زمان تمرینت را همین امروز رزرو کن.
           </p>
           <Link
-            href="/booking"
+            href="/queue"
             className="focus-ring-clay mt-8 inline-flex min-h-[3.25rem] items-center gap-2.5 rounded-full bg-sand px-7 text-base font-extrabold text-pine-deep shadow-soft transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-sand-soft active:translate-y-0"
           >
             رزرو صندلی تمرین
